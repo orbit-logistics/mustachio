@@ -145,19 +145,29 @@ Sections (`{{# }}`) behave differently depending on the data type of the value. 
 
 ### Scalar sections (value is a string, number, or boolean)
 
-When a section opens on a scalar value, the section renders (truthy check passes). Inside the section, `{{ . }}` outputs the scalar value. Other variable references resolve from the **parent scope** because scalars have no child properties.
+When a section opens on a scalar value, the scope changes to that scalar. Inside the section:
+- `{{ . }}` outputs the scalar value itself
+- **All other variable references require `../`** to navigate back to the parent scope — they will NOT auto-resolve
+
+**This is the #1 source of silent bugs.** It is tempting to write `{{#isActive}}{{ name }}{{/isActive}}` thinking "it's just a boolean gate, scope doesn't change." It does. `{{ name }}` resolves to nothing. You must write `{{ ../name }}`.
 
 ```
-Model:   { orderId: "ORD-5521" }
+Model:   { orderId: "ORD-5521", isUrgent: "YES", customer: "Acme" }
 
+-- Access the scalar value itself with {{ . }}
 Template: Order{{#orderId}} {{ . }}{{/orderId}}
 Output:   Order ORD-5521
 
-Template: {{#discount}}Save {{ . }}!{{/discount}}
-Output:   (nothing — discount is absent, section skipped)
+-- Access sibling data: MUST use ../
+Template: {{#isUrgent}}URGENT: Order {{ ../orderId }} for {{ ../customer }}{{/isUrgent}}
+Output:   URGENT: Order ORD-5521 for Acme
+
+-- WRONG: missing ../ — silently outputs nothing for orderId
+Template: {{#isUrgent}}URGENT: Order {{ orderId }}{{/isUrgent}}
+Output:   URGENT: Order
 ```
 
-Use `{{ . }}` inside scalar sections to output the value.
+**Rule: Inside ANY section (scalar or object), always use `../` to access properties from the parent scope.**
 
 ### Object sections (value is an object)
 
@@ -227,6 +237,24 @@ Key subtlety: `{}` (empty object) is **truthy** — it will cause a `{{#section}
 
 ---
 
+## Long Values Breaking Layout Width
+
+Postmark Layouts typically constrain the email body to a fixed width (e.g. 570px). Long unbroken strings — URLs, API keys, file paths, hashes — contain no spaces or hyphens, so the browser/email client cannot word-wrap them. The string forces its table cell wider than the Layout container, breaking the entire email layout.
+
+**Fix:** Add `word-break: break-all` to any `<td>` that may contain long unbroken values:
+
+```html
+<tr>
+  <td class="attributes_item" style="word-break: break-all;">
+    <strong>Target URL:</strong> {{ targetUrl }}
+  </td>
+</tr>
+```
+
+Apply this proactively to cells displaying URLs, tokens, file paths, or any value likely to exceed ~60 characters without whitespace. It is better to add `word-break: break-all` unnecessarily than to ship a layout-breaking email.
+
+---
+
 ## Quick Self-Check
 
 Before considering any template complete, verify:
@@ -238,5 +266,6 @@ Before considering any template complete, verify:
 5. No helpers, filters, pipes, or functions in template expressions
 6. Inside scalar sections, values are accessed with `{{ . }}`
 7. Inside object sections, child properties are accessed by name (not `.`)
-8. `../` is used wherever a nested section needs to read from a parent scope
+8. **Every variable inside a `{{#section}}` that refers to a sibling/parent property uses `../`** — this applies to BOTH scalar and object sections
 9. All formatting is done server-side, not in the template
+10. **Cells containing URLs, tokens, or other long unbroken strings** have `style="word-break: break-all;"` to prevent layout overflow
